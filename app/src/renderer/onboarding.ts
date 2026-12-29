@@ -48,7 +48,7 @@ export function runOnboarding(root: HTMLElement, startAt: Step, onDone: (r: Onbo
         h('p', { class: 'lead' },
           mac ? 'Run large AI models privately on the Mac you already have. LocalMaxxer adapts to your chip and how much memory it has.' : 'Run large AI models privately on the PC you already have. LocalMaxxer is tuned for the most common setup — an 8GB graphics card and 16GB of RAM — and adapts to yours.'),
         h('div', { class: 'feature-row' },
-          feature('gpu', mac ? 'Built for Apple Silicon' : 'Built for 8GB GPUs', 'Smart loading runs big models on everyday hardware.'),
+          feature('gpu', mac && window.lmx.arch === 'arm64' ? 'Built for Apple Silicon' : 'Built for 8GB GPUs', 'Smart loading runs big models on everyday hardware.'),
           feature('gauge', 'Tuned to your hardware', 'A quick speed test finds the best setup for you.'),
           feature('layers', 'Private & offline', `Models run on your ${PC}, and your chats stay there.`),
         ),

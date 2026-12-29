@@ -645,7 +645,7 @@ impl GpuModel {
         class_size.sort_unstable();
         class_size.dedup();
         let layer_class: Vec<usize> = layer_size.iter().map(|s| class_size.iter().position(|x| x == s).unwrap_or(0)).collect();
-        let margin = std::env::var("LMX_MARGIN_MB").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(if cfg!(target_os = "macos") { (vram_budget / 5 >> 20).clamp(1200, 2500) } else if cfg!(target_os = "linux") { 800 } else { 400 }) << 20;
+        let margin = std::env::var("LMX_MARGIN_MB").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(if crate::APPLE { (vram_budget / 5 >> 20).clamp(1200, 2500) } else if cfg!(any(target_os = "linux", target_os = "macos")) { 800 } else { 400 }) << 20;
         let dfl_plan = draft;
         let mtp_extra = if mtp || dfl_plan { state_bytes.iter().map(|s| s.1).sum::<u64>() * if dfl_plan { DF_CK } else { 1 } + (8 * c.vocab * 4) as u64 } else { 0 } + if dfl_plan { 520u64 << 20 } else { 0 };
         let free = vram_budget.saturating_sub(g.vram_used + margin + mtp_extra);
@@ -2294,14 +2294,14 @@ impl GpuModel {
         }
         let bytes: Vec<&[u8]> = picks.iter().map(|p| p.0).chain(ahead.iter().copied()).flat_map(|k| cpu.expert_bytes(k / ne, k % ne)).collect();
         crate::os::prefetch(&bytes);
-        if cfg!(target_os = "macos") {
+        if crate::APPLE {
             let moves: Vec<(vk::Buffer, u64, Vec<&[u8]>)> = picks.iter().map(|&(key, slot)| (self.slots[slot].1, self.slots[slot].2, cpu.expert_bytes(key / ne, key % ne).to_vec())).collect();
             self.g.stage_all(&moves)?;
         }
         for &(key, slot) in &picks {
             let parts = cpu.expert_bytes(key / ne, key % ne);
             let (_, buf, off) = self.slots[slot];
-            if !cfg!(target_os = "macos") {
+            if !crate::APPLE {
                 self.g.stage(buf, off, &parts)?;
             }
             self.owner[slot] = Some(key);
@@ -2451,7 +2451,7 @@ impl GpuModel {
         let ho = self.ho;
         let cpu = Arc::clone(&self.cpu);
         let mut by_e: Vec<Vec<(usize, f32)>> = vec![Vec::new(); dm.ne];
-        let mut ways = if cfg!(target_os = "macos") { self.route_all(l, n, lv) } else { Vec::new() };
+        let mut ways = if crate::APPLE { self.route_all(l, n, lv) } else { Vec::new() };
         for t in 0..n {
             let (idx, wts) = match ways.get_mut(t) {
                 Some(w) => std::mem::take(w),

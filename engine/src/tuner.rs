@@ -105,7 +105,7 @@ pub fn plan_model(m: &ModelSpec, pack: &Pack, b: &Budget) -> Option<Plan> {
 
 fn deep_plan(v: &catalog::Variant, b: &Budget) -> Option<Plan> {
     let vram = (b.usable_vram_gib * GIB) as u64;
-    if cfg!(target_os = "macos") || b.cpu_only || !crate::deepseek::fits(vram) || b.ram_total_gib < 13.0 {
+    if crate::APPLE || b.cpu_only || !crate::deepseek::fits(vram) || b.ram_total_gib < 13.0 {
         return None;
     }
     let ram = (b.ram_total_gib * 0.75 - 4.5).clamp(1.5, 110.0);
@@ -300,7 +300,7 @@ pub fn tier(hw: &HwReport, b: &Budget) -> Tier {
     };
     let ram = (hw.ram.installed_bytes as f64 / GIB).round();
     let headline = match gpu_class {
-        _ if cfg!(target_os = "macos") => format!("{} · {ram:.0}GB unified memory", hw.cpu.brand),
+        _ if crate::APPLE => format!("{} · {ram:.0}GB unified memory", hw.cpu.brand),
         "cpu" => format!("CPU-only PC · {ram:.0}GB RAM"),
         c => format!("{} GPU · {ram:.0}GB RAM", c.to_uppercase()),
     };

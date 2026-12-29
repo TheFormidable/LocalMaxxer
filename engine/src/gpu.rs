@@ -167,7 +167,7 @@ impl Gpu {
             let _ = qf;
             let new = props.api_version >= vk::make_api_version(0, 1, 3, 0);
             (
-                new && q13.shader_integer_dot_product == vk::TRUE && !cfg!(target_os = "macos") && std::env::var("LMX_NODOT8").is_err(),
+                new && q13.shader_integer_dot_product == vk::TRUE && !crate::APPLE && std::env::var("LMX_NODOT8").is_err(),
                 new && q13.subgroup_size_control == vk::TRUE && q13.compute_full_subgroups == vk::TRUE,
                 q12.subgroup_broadcast_dynamic_id == vk::TRUE,
             )
@@ -186,7 +186,7 @@ impl Gpu {
             0
         };
         f12 = f12.subgroup_broadcast_dynamic_id(wave > 0);
-        let relays = cfg!(target_os = "macos") && !deep;
+        let relays = crate::APPLE && !deep;
         if relays {
             f12 = f12.timeline_semaphore(true);
         }
@@ -330,7 +330,7 @@ impl Gpu {
             ("moe_fin", MOE_FIN),
             ("q8rows", Q8ROWS),
         ] {
-            if cfg!(target_os = "macos") && matches!(n, "t_attf" | "t_attbq") {
+            if crate::APPLE && matches!(n, "t_attf" | "t_attbq") {
                 continue;
             }
             g.add_pipeline(n, spv)?;

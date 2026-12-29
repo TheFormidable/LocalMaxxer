@@ -78,7 +78,7 @@ impl Drop for Warming {
 }
 
 pub fn await_warm(cancel: &AtomicBool) {
-    while cfg!(target_os = "macos") && WARMING.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
+    while crate::APPLE && WARMING.load(Ordering::Relaxed) && !cancel.load(Ordering::Relaxed) {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
@@ -157,7 +157,7 @@ pub fn warm(engine: std::sync::Weak<Engine>) {
     let _on = on;
     let t0 = std::time::Instant::now();
     let mut total = 0;
-    let mac = cfg!(target_os = "macos");
+    let mac = crate::APPLE;
     let bar = mac.then_some(WarmBar);
     loop {
         let Some(e) = engine.upgrade() else { return };

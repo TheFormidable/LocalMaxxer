@@ -487,7 +487,7 @@ pub fn unicode_category(c: char) -> i8 {
 
 pub fn vulkan_get_instance_proc_addr() -> Option<*mut c_void> {
     use std::os::unix::ffi::OsStrExt;
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -498,9 +498,12 @@ pub fn vulkan_get_instance_proc_addr() -> Option<*mut c_void> {
             }
         });
     }
-    let names: &[&str] = if cfg!(target_os = "macos") { &["libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib"] } else { &["libvulkan.so.1", "libvulkan.so"] };
+    let names: &[&str] = if crate::APPLE { &["libvulkan.1.dylib", "libvulkan.dylib", "libMoltenVK.dylib"] } else if cfg!(target_os = "macos") { &["libvulkan.1.dylib", "libvulkan.dylib"] } else { &["libvulkan.so.1", "libvulkan.so"] };
     let mut dirs: Vec<std::path::PathBuf> = Vec::new();
-    if cfg!(target_os = "macos") {
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        dirs.push("/Library/GPUBundles/xnu-nvg-vk".into());
+    }
+    if crate::APPLE {
         if let Some(d) = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf())) {
             dirs.push(d);
         }

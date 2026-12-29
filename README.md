@@ -43,6 +43,14 @@
 <tr><td><img src="assets/icons/linux.svg" height="16" alt="">&nbsp;<b>Linux</b></td><td><code>curl -fsSL https://github.com/LocalMaxxer/LocalMaxxer/raw/main/install.sh | sh</code></td></tr>
 </table>
 
+### Intel Mac With An NVIDIA Card (xnu-nvg)
+
+Experimental fork build, not tested on the card yet. It needs the NVIDIA Vulkan driver from [xnu-nvg](https://github.com/TheFormidable/xnu-nvg) (`sudo tools/vulkan-apps.sh --install`). This builds the app and puts it in `Desktop/Motores`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TheFormidable/LocalMaxxer/mac-intel-nvidia/scripts/mac-intel.sh | bash
+```
+
 ### Uninstall
 
 <table>

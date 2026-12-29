@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron') as typeof i
 
 contextBridge.exposeInMainWorld('lmx', {
   platform: process.platform,
+  arch: process.arch,
   demo: process.argv.includes('--lmx-demo'),
   onboard: process.argv.includes('--lmx-onboard'),
   send: (msg: unknown): Promise<boolean> => ipcRenderer.invoke('lmx:send', msg),

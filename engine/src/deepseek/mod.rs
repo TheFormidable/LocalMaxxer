@@ -100,7 +100,7 @@ fn layered(v: &[f32]) -> Vec<f32> {
 
 impl Deep {
     pub fn open(file: &Path, gpu: usize, vram: u64, context: usize, usage: Option<Vec<f32>>, tok: &crate::tokenizer::Tokenizer, turbo: bool) -> Result<Deep, String> {
-        if cfg!(target_os = "macos") {
+        if crate::APPLE {
             return Err("DeepSeek does not run on a Mac yet. Pick Qwen 4 or LFM2.5 instead.".into());
         }
         if !can_run() {

@@ -11,7 +11,8 @@ fn main() {
     let glslang = std::env::var("LMX_GLSLANG").map(PathBuf::from).unwrap_or_else(|_| manifest.join("..").join("toolchain").join("glslang-16.6.0").join("bin").join("glslang.exe"));
     println!("cargo:rerun-if-changed=shaders");
     println!("cargo:rerun-if-env-changed=LMX_GLSLANG");
-    let apple = std::env::var("CARGO_CFG_TARGET_OS").map(|v| v == "macos").unwrap_or(false);
+    let target = |k: &str, v: &str| std::env::var(k).map(|x| x == v).unwrap_or(false);
+    let apple = target("CARGO_CFG_TARGET_OS", "macos") && target("CARGO_CFG_TARGET_ARCH", "aarch64");
     let mut list = String::new();
     let mut deep = String::new();
     let mut entries: Vec<PathBuf> = std::fs::read_dir(&shaders).map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.extension().map(|e| e == "comp").unwrap_or(false)).collect()).unwrap_or_default();

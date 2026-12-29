@@ -1,4 +1,7 @@
 mod catalog;
+/// Apple Silicon: unified memory and MoltenVK. An Intel Mac with an NVIDIA card takes the discrete-GPU paths.
+pub const APPLE: bool = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+
 mod desktop;
 mod turbo;
 mod turbodata;
@@ -190,7 +193,7 @@ fn load(state: &Shared, id: &str, context: usize, variant: Option<&str>, turbo: 
     let (engine, used) = runtime::load(id, compute_threads(), context, prefer.as_deref(), turbo)?;
     let engine = Arc::new(engine);
     let weak = Arc::downgrade(&engine);
-    if !cfg!(target_os = "macos") {
+    if !crate::APPLE {
         runtime::start_ram_warm(&engine);
     }
     runtime::WARMING.store(true, Ordering::Relaxed);
@@ -347,7 +350,7 @@ fn handle(msg: Json, state: &Shared) {
             if let Some(engine) = engine {
                 let shared = Arc::clone(state);
                 std::thread::spawn(move || {
-                    let engine = if cfg!(target_os = "macos") {
+                    let engine = if crate::APPLE {
                         let held = Arc::downgrade(&engine);
                         drop(engine);
                         while held.strong_count() > 0 && (runtime::WARMING.load(Ordering::Relaxed) || !lock(&shared).gens.is_empty()) {

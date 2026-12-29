@@ -40,6 +40,7 @@ export interface LmxBridge {
   skillTexts(ids: string[]): Promise<(Skill & { text: string })[] | null>;
   skillRemove(id: string): Promise<boolean>;
   platform: string;
+  arch: string;
   demo: boolean;
   onboard: boolean;
   send(msg: object): Promise<boolean>;
