@@ -536,9 +536,23 @@ pub fn open_raw(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new().read(true).custom_flags(DIRECT).open(path).or_else(|_| std::fs::File::open(path))
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", all(target_os = "macos", target_arch = "x86_64"))))]
 pub fn open_raw(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     std::fs::File::open(path)
+}
+
+// F_NOCACHE is macOS's O_DIRECT: without it, streaming a model bigger than RAM fills the file cache
+// and pushes out what the engine keeps in memory itself.
+#[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+pub fn open_raw(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::unix::io::AsRawFd;
+    extern "C" {
+        fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    }
+    const F_NOCACHE: c_int = 48;
+    let f = std::fs::File::open(path)?;
+    unsafe { fcntl(f.as_raw_fd(), F_NOCACHE, 1 as c_int) };
+    Ok(f)
 }
 
 pub fn open_wide(path: &std::path::Path) -> std::io::Result<std::fs::File> {

@@ -2,6 +2,7 @@
 # Builds and installs LocalMaxxer on an Intel Mac with an NVIDIA card running xnu-nvg.
 # Everything it downloads (Rust, Node, glslang, ~1.5 GB with the build) stays in LMX_WORK.
 set -euo pipefail
+main() {
 REPO=${LMX_REPO:-TheFormidable/LocalMaxxer}
 BRANCH=${LMX_BRANCH:-mac-intel-nvidia}
 WORK=${LMX_WORK:-$HOME/xnu-nvg-work/localmaxxer}
@@ -61,3 +62,5 @@ fi
 ditto "$new" "$app"
 echo "== Listo: $app (doble clic)"
 open "$app" || true
+}
+main </dev/null
