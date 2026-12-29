@@ -132,6 +132,8 @@ impl Turbo {
         let mut heat = vec![0f32; 3 * NE];
         let mut spots = vec![0u32; 3 * NE * 2];
         let tiny = TINY.iter().find(|t| g.size() >= t.0).map(|t| t.1).unwrap_or(48);
+        // on a tight card the drafter keeps fewer experts rather than pushing them into system memory
+        let tiny = tiny.min(((g.limit.saturating_sub(g.vram_used) / SIZE as u64) as usize).max(16));
         let common = (0..3 * NE).filter_map(|i| order[i % 3].get(i / 3).map(|e| i % 3 * NE + *e as usize % NE));
         for (i, k) in wishes(0).into_iter().chain(common).enumerate() {
             if slots.len() == tiny {

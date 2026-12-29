@@ -43,6 +43,9 @@ pub struct Gpu {
     arena: Vec<(u64, u64, u64)>,
     pub name: String,
     pub vram_used: u64,
+    /// Weights that would take video memory past `limit` go to system memory instead; the GPU reads them over PCIe.
+    pub limit: u64,
+    pub spilled: u64,
     pub chunk: u64,
     held: Option<Buf>,
     recording: bool,
@@ -243,7 +246,7 @@ impl Gpu {
         let share = std::iter::once(qfam).chain(tfam).collect();
         let range = [vk::PushConstantRange { stage_flags: vk::ShaderStageFlags::COMPUTE, offset: 0, size: 128 }];
         let layout = unsafe { dev.create_pipeline_layout(&vk::PipelineLayoutCreateInfo::default().push_constant_ranges(&range), None) }.map_err(|e| e.to_string())?;
-        let mut g = Gpu { dev, queue, pool, cmd, fence, alt, slot: 0, mem, layout, pipes: HashMap::new(), forms: HashMap::new(), staging: None, owned: Vec::new(), arena: Vec::new(), name, vram_used: 0, chunk: ARENA_CHUNK, held: None, recording: false, pending: false, stage_used: 0, t_submit: 0.0, t_fence: 0.0, sync_all: std::env::var("LMX_SYNC").is_ok(), coherent_amd, dot8, prof: None, mm_part: 0, mvi_q: 0, mvi_d: 0, mvi_s: 0, mvi_next: 0, tag: None, wave, porter, relay, share, _vkc: vkc };
+        let mut g = Gpu { dev, queue, pool, cmd, fence, alt, slot: 0, mem, layout, pipes: HashMap::new(), forms: HashMap::new(), staging: None, owned: Vec::new(), arena: Vec::new(), name, vram_used: 0, limit: u64::MAX, spilled: 0, chunk: ARENA_CHUNK, held: None, recording: false, pending: false, stage_used: 0, t_submit: 0.0, t_fence: 0.0, sync_all: std::env::var("LMX_SYNC").is_ok(), coherent_amd, dot8, prof: None, mm_part: 0, mvi_q: 0, mvi_d: 0, mvi_s: 0, mvi_next: 0, tag: None, wave, porter, relay, share, _vkc: vkc };
         g.staging = Some(g.alloc_raw(STAGING, Mem::Upload)?);
         g.mm_part = g.buffer(MM_PART)?.0;
         if std::env::var("LMX_PROF").is_ok() && fams[qfam as usize].timestamp_valid_bits > 0 {
@@ -583,14 +586,26 @@ impl Gpu {
             }
         }
         let mut chunk = self.chunk.max(size);
+        let room = self.limit.saturating_sub(self.vram_used);
+        if room >= size {
+            chunk = chunk.min(room & !255);
+        }
         let b = loop {
-            match self.alloc_raw(chunk, Mem::Device) {
+            let tried = if room >= size { self.alloc_raw(chunk, Mem::Device) } else { Err("no video memory left".to_string()) };
+            match tried {
                 Ok(b) => break b,
                 Err(e) => {
-                    if chunk <= size || self.chunk < ARENA_CHUNK {
+                    if room >= size && chunk > size && self.chunk >= ARENA_CHUNK {
+                        chunk = (chunk / 2).max(size);
+                        continue;
+                    }
+                    if self.limit == u64::MAX {
                         return Err(e);
                     }
-                    chunk = (chunk / 2).max(size);
+                    chunk = size.max(64 << 20);
+                    let b = self.alloc_raw(chunk, Mem::Upload)?;
+                    self.spilled += chunk;
+                    break b;
                 }
             }
         };

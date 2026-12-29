@@ -43,7 +43,7 @@ const MAGIC: &[u8; 8] = b"LMXDS002";
 const GIB: u64 = 1 << 30;
 const SPARE: u64 = if cfg!(target_os = "linux") { 800 << 20 } else { 400 << 20 };
 // On an Intel Mac the desktop holds about 2 GB of the same 8 GB card, so let it try with less.
-const LEAST_VRAM: u64 = if cfg!(all(target_os = "macos", target_arch = "x86_64")) { 5 * GIB + GIB / 2 } else { 6 * GIB + GIB / 2 };
+const LEAST_VRAM: u64 = if cfg!(all(target_os = "macos", target_arch = "x86_64")) { 5 * GIB } else { 6 * GIB + GIB / 2 };
 
 pub fn fits(vram: u64) -> bool {
     vram >= LEAST_VRAM && can_run()

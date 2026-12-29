@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
@@ -241,6 +241,18 @@ async function partDone(final: string, bytes: number): Promise<number> {
     if (sums.readBigUInt64LE(i * 16) || sums.readBigUInt64LE(i * 16 + 8)) done += Math.min(BLOCK, bytes - i * BLOCK);
   }
   return Math.max(0, Math.min(done, bytes));
+}
+
+// DeepSeek is read from the drive while it writes, so a hard disk or a USB drive is not worth 236 GB of download.
+async function slowDrive(dir: string): Promise<string | null> {
+  if (process.platform !== 'darwin') return null;
+  const run = (cmd: string, args: string[]) => new Promise<string>((done) => execFile(cmd, args, { timeout: 10_000 }, (e, out) => done(e ? '' : out)));
+  const dev = (await run('/bin/df', ['-P', dir])).split('\n')[1]?.split(' ')[0] ?? '';
+  if (!dev.startsWith('/dev/')) return null;
+  const info = await run('/usr/sbin/diskutil', ['info', dev]);
+  if (/^\s*Protocol:\s*USB\s*$/m.test(info)) return 'USB drive';
+  if (/^\s*Solid State:\s*No\s*$/m.test(info)) return 'hard disk';
+  return null;
 }
 
 function alive(pid: number): boolean {
@@ -639,6 +651,13 @@ export class Downloads extends EventEmitter {
       const free = Number(st.bavail) * Number(st.bsize);
       if (free < need + 1e9) {
         await fail(`Not enough disk space. This needs ${((need + 1e9) / 1e9).toFixed(1)} GB free and the drive has ${(free / 1e9).toFixed(1)} GB.`, { need: need + 1e9, free });
+        await fsp.rmdir(this.dirOf(v)).catch(() => {});
+        await fsp.rmdir(path.dirname(this.dirOf(v))).catch(() => {});
+        return;
+      }
+      const slow = v.model === 'deepseek-v4.1-flash' ? await slowDrive(this.dirOf(v)) : null;
+      if (slow) {
+        await fail(`DeepSeek needs an internal SSD, ideally NVMe, and the models folder is on a ${slow}. Choose another folder, then try again.`);
         await fsp.rmdir(this.dirOf(v)).catch(() => {});
         await fsp.rmdir(path.dirname(this.dirOf(v))).catch(() => {});
         return;

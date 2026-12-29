@@ -136,6 +136,7 @@ const LEAN: (usize, f32) = (600, 0.18);
 const COMMON: usize = 48 << 10;
 const LOFT: f64 = 0.68;
 const PIECE: usize = 8 << 20;
+const WORK: u64 = 512 << 20;
 
 struct Rows {
     ask: Option<std::sync::mpsc::SyncSender<(Vec<u32>, usize, bool)>>,
@@ -371,6 +372,10 @@ impl Live {
     pub fn new(st: Arc<Store>, sins: Option<Standins>, pack: &std::path::Path, o: &Setup) -> Result<Live, String> {
         let eg = super::engram::Engram::new(&st)?;
         let mut g = Gpu::open(o.gpu, true)?;
+        // Intel Mac: the desktop shares the card. Keep room for the working buffers and let weights overflow into RAM.
+        if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+            g.limit = o.vram.saturating_sub(o.spare + WORK);
+        }
         std::fs::create_dir_all(pack).map_err(|e| format!("cannot create {}: {e}", pack.display()))?;
         let mut layers = Vec::new();
         for l in 0..LAYERS {
@@ -430,6 +435,9 @@ impl Live {
             v.make_fly(s, room.map(host))?;
         }
         crate::ipc::log("info", format!("DeepSeek: {:.2} GB in VRAM with room for {} experts, {:.1} GB of RAM for experts, context {}, drafter {}", v.g.vram_used as f64 / 1e9, v.slots.len(), o.ram as f64 / 1e9, o.cap, if v.turbo.is_some() { "on" } else { "off" }));
+        if v.g.spilled > 0 {
+            crate::ipc::log("info", format!("DeepSeek: {:.2} GB of the model did not fit in VRAM and sits in system memory", v.g.spilled as f64 / 1e9));
+        }
         Ok(v)
     }
 
