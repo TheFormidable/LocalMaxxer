@@ -484,7 +484,11 @@ def ask_url(prompt):
     r = json.load(urllib.request.urlopen(req, timeout=1800))
     n = r.get("usage", {}).get("completion_tokens", 0)
     if r["choices"][0].get("finish_reason") == "length": say("AVISO: respuesta cortada en el límite de", a.max_tokens, "tokens")
-    return r["choices"][0]["message"].get("content") or "", n, n / max(time.time() - t0, 0.001)
+    text = r["choices"][0]["message"].get("content") or ""
+    if not text:  # some chat templates leave the whole answer in reasoning_content
+        text = r["choices"][0]["message"].get("reasoning_content") or ""
+        say("AVISO: respuesta solo en reasoning_content, fin:", r["choices"][0].get("finish_reason"))
+    return text, n, n / max(time.time() - t0, 0.001)
 
 
 def tool_probe():
@@ -506,7 +510,8 @@ def tool_probe():
 def ready():
     for path in ("/health", "/v1/models"):
         try:
-            urllib.request.urlopen(a.url.rstrip("/") + path, timeout=3).read(); return True
+            body = urllib.request.urlopen(a.url.rstrip("/") + path, timeout=3).read()
+            return b'"loaded": false' not in body and b'"loaded":false' not in body  # Strata answers 200 while loading
         except urllib.error.HTTPError as e:
             if e.code != 404: return False  # 503 while the model is still loading
         except Exception: pass
