@@ -4,6 +4,7 @@
   bench-codigo.py NAME --url http://127.0.0.1:8080 --cmd "server command..." [--model ID]
   bench-codigo.py NAME --lmx MODEL VARIANT [--turbo]
   bench-codigo.py --comprobar            run the reference solutions against the tests (no AI)
+  Options: --real CHECKOUT (two real driver fixes), --solo id,id, --pensar, --max-tokens N
 
 Watches the kernel log and memory pressure like mac-probar.py, takes the GPU lock,
 and writes everything to ~/xnu-nvg-work/bench-codigo/.
@@ -211,23 +212,121 @@ uint64_t pages_needed(uint64_t off,uint64_t n,uint64_t p){ return n? (off+n-1)/p
 ]
 
 
+
+# ---------------------------------------------------------------------------------------------------------------
+# Two real tasks from the driver's history (--real CHECKOUT). The source stays in that checkout: nothing of it is
+# copied here. Each model gets the code as it was before the fix and is judged by the test the fix came with.
+DMA_FIX, PRESENT_FIX = "8e806771", "cc53957b"
+REPO = None
+CFLAGS = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wconversion", "-Wno-sign-conversion", "-g", "-O1"]
+
+
+def git(rev_path):
+    return subprocess.run(["git", "-C", REPO, "show", rev_path], capture_output=True, text=True, check=True).stdout
+
+
+def function(source, head):
+    """The function that starts with `head`, up to the closing brace in column one."""
+    a = source.index("\n" + head) + 1
+    b = source.index("\n}\n", a) + 3
+    return a, b, source[a:b]
+
+
+def block(source, head):
+    a = source.index(head)
+    return source[a:source.index("\n};\n", a) + 4]
+
+
+def real_tasks():
+    kpi = git(DMA_FIX + "~1:kernel/xnu/kpi/nvxnu_kpi_iokit.cpp")
+    old = kpi[kpi.index('extern "C" void *nvxnu_kpi_dma_map('):kpi.index('extern "C" void nvxnu_kpi_dma_unmap(')]
+    dma = ("Driver de GPU en el kernel de macOS. Fallo real: al fijar 15 GiB de memoria, esta función tardó tanto con el cerrojo "
+           "tomado que el watchdog de WindowServer cerró la sesión. `gen64IOVMSegments` recorre toda la racha contigua desde el "
+           "offset pedido para calcular la longitud del segmento.\n```cpp\n" + old + "```\n"
+           "Arréglalo sacando la lógica a una cabecera en C11 puro, `nvxnu_dma_fill.h`, probable en el host, con exactamente:\n"
+           "typedef int (*nvxnu_seg_fn)(void *ctx, unsigned long long off, unsigned long long *addr, unsigned long long *len); "
+           "// segmento que empieza en el byte off: dirección de bus y longitud; distinto de 0 si falla\n"
+           "static inline int nvxnu_dma_fill(nvxnu_seg_fn seg, void *ctx, unsigned long long pages, unsigned long long page, "
+           "unsigned long long *bus); // una dirección por página; 0 si bien, distinto de 0 si falla\n"
+           "Entrega solo la cabecera completa.")
+    core = git(PRESENT_FIX + "~1:kernel/accel/src/nvga_core.c")
+    hdr = git(PRESENT_FIX + ":kernel/accel/src/nvga_core.h")
+    types = "\n".join(block(hdr, h) for h in ("struct nvga_hold {", "enum nvga_present_state", "struct nvga_tx {", "struct nvga_head {"))
+    present = ("Driver de pantalla. Fallo real: el Mac se congeló porque la cola de presentación esperaba sin fin un cuadro que nunca "
+               "quedó listo (un escritor que no avisa o un bloqueo de CPU sin soltar), y WindowServer espera detrás.\n"
+               "Cambia `nvga_present_tick` así: un cuadro en cola (NVGA_TX_WAITING) que no ha llegado a la pantalla "
+               "NVGA_PRESENT_STALL_NS (ya definido, 5 s) después de t_commit se descarta sin escanear (tx_drop y q_compact), se "
+               "escribe UNA línea de registro que contenga la palabra \"stall\", se suma g->stats.present_stalled y el siguiente "
+               "cuadro de la cola se atiende en la misma llamada. Un cuadro ya entregado a la pantalla (FLIPPED) sin vblank "
+               "durante ese tiempo (desde t_flip) se conserva y se anota una sola vez (usa stall_said; la línea contiene "
+               "\"stall\"). Un cuadro que ya está listo nunca se descarta por viejo. No cambies lo demás del comportamiento.\n"
+               "Ayudantes ya definidos: `static uint64_t now(struct nvga *g)`, `static void lg(struct nvga *g, const char *msg, "
+               "const struct nvga_plane *p, uint64_t a, uint64_t b)`, `static struct nvga_plane *find(struct nvga *g, uint32_t surface, "
+               "uint32_t plane)`, `static int plane_ready(struct nvga *g, struct nvga_plane *p)`, `static void tx_drop(struct nvga *g, "
+               "struct nvga_tx *t)`, `static void q_compact(struct nvga_head *h)`, `static void diag_flip(struct nvga *g, uint32_t head, "
+               "struct nvga_plane *p, int waited)`. Compila con -Wall -Wextra -Wconversion -Werror.\n"
+               "Tipos:\n```c\n" + types + "\n```\nFunción actual:\n```c\n" + function(core, "void nvga_present_tick(")[2] + "```\n"
+               "Entrega solo `nvga_present_tick` completa y, si quieres, funciones `static` auxiliares; sin includes ni tipos.")
+    fixed = git(PRESENT_FIX + ":kernel/accel/src/nvga_core.c")
+    ref = function(fixed, "static int present_stalled(")[2] + function(fixed, "void nvga_present_tick(")[2]
+    return [("real-dma", "dma", dma, "", git(DMA_FIX + ":kernel/xnu/include/nvxnu_dma_fill.h")),
+            ("real-pantalla", "present", present, "", ref)]
+
+
+def check_real(kind, code):
+    d = os.path.realpath(tempfile.mkdtemp(prefix="bench-"))
+    try:
+        if kind == "dma":
+            open(d + "/nvxnu_dma_fill.h", "w").write("#include <stddef.h>\n" + code)
+            open(d + "/t.c", "w").write(git(DMA_FIX + ":kernel/xnu/host/test_dma_fill.c"))
+            srcs = ["-I", d, d + "/t.c"]
+        else:
+            tar = subprocess.run(["git", "-C", REPO, "archive", PRESENT_FIX, "kernel/accel"], capture_output=True, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", d], input=tar, check=True)
+            core = git(PRESENT_FIX + "~1:kernel/accel/src/nvga_core.c")
+            a, b, _ = function(core, "void nvga_present_tick(")
+            x = d + "/kernel/accel/"
+            open(x + "src/nvga_core.c", "w").write(core[:a] + code.strip() + "\n" + core[b:])
+            srcs = ["-I", x + "include", "-I", x + "src", x + "src/nvga_core.c", x + "host/test_nvga_core.c"]
+        why = ""
+        for strict in (True, False):
+            cc = subprocess.run(["cc"] + CFLAGS + (["-Werror"] if strict else ["-w"]) + srcs + ["-o", d + "/t"],
+                                capture_output=True, text=True, timeout=120)
+            if cc.returncode:
+                errs = [l for l in cc.stderr.splitlines() if "error" in l]
+                why = f"no compila ({len(errs)} errores): " + (errs[0][-200:] if errs else cc.stderr[-200:])
+                if strict: continue
+                return False, why
+            p = subprocess.run(boxed(d, [d + "/t"]), capture_output=True, text=True, timeout=60, cwd=d)
+            if p.returncode:
+                return False, "falla la prueba: " + (p.stdout + p.stderr).strip()[-300:]
+            return True, "" if strict else "pasa, pero con avisos que el proyecto no admite: " + why
+    except subprocess.TimeoutExpired:
+        return False, "se quedó colgado"
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def boxed(d, run):
+    if MAC and os.path.exists("/usr/bin/sandbox-exec"):
+        return ["/usr/bin/sandbox-exec", "-p",
+                f'(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "{d}") (literal "/dev/null"))'] + run
+    return run
+
 def check(lang, code, test):
     """Compile/run code plus its test in a throwaway folder, without network on macOS."""
+    if lang in ("dma", "present"): return check_real(lang, code)
     d = os.path.realpath(tempfile.mkdtemp(prefix="bench-"))
-    box = []
-    if MAC and os.path.exists("/usr/bin/sandbox-exec"):
-        box = ["/usr/bin/sandbox-exec", "-p",
-               f'(version 1)(allow default)(deny network*)(deny file-write*)(allow file-write* (subpath "{d}") (literal "/dev/null"))']
     try:
         if lang == "py":
             open(d + "/t.py", "w").write(code + "\n" + test)
-            run = box + [sys.executable, "-I", "-B", d + "/t.py"]
+            run = boxed(d, [sys.executable, "-I", "-B", d + "/t.py"])
         else:
             open(d + "/t.c", "w").write(code + "\n" + test)
             cc = subprocess.run(["cc", "-std=c11", "-include", "string.h", "-o", d + "/t", d + "/t.c"],
                                 capture_output=True, text=True, timeout=60)
             if cc.returncode: return False, "no compila: " + cc.stderr.strip().split("\n")[0][-200:]
-            run = box + [d + "/t"]
+            run = boxed(d, [d + "/t"])
         p = subprocess.run(run, capture_output=True, text=True, timeout=20, cwd=d,
                            env={"PATH": "/usr/bin:/bin", "HOME": d, "TMPDIR": d})
         return p.returncode == 0, (p.stderr.strip().split("\n")[-1][-200:] if p.returncode else "")
@@ -249,13 +348,29 @@ ap.add_argument("--url"); ap.add_argument("--cmd"); ap.add_argument("--model", d
 ap.add_argument("--lmx", nargs=2, metavar=("MODEL", "VARIANT")); ap.add_argument("--turbo", action="store_true")
 ap.add_argument("--max-tokens", type=int, default=1200)
 ap.add_argument("--comprobar", action="store_true")
+ap.add_argument("--real", metavar="CHECKOUT", help="also run the two real tasks taken from this xnu-nvg checkout")
+ap.add_argument("--solo", help="only these task ids, comma separated")
+ap.add_argument("--pensar", action="store_true", help="let the model think (more tokens)")
 a = ap.parse_args()
+if a.real:
+    REPO = a.real
+    TASKS += real_tasks()
+if a.solo:
+    TASKS = [t for t in TASKS if t[0] in a.solo.split(",")]
+if a.pensar:
+    a.max_tokens = max(a.max_tokens, 8000)
 
 if a.comprobar:
     bad = 0
     for tid, lang, _, test, ref in TASKS:
         ok, why = check(lang, ref, test)
-        broken, _ = check(lang, "def parse_duration(s): return 0" if lang == "py" else "#include <stdint.h>", test)
+        empty = {"py": "def parse_duration(s): return 0", "c": "#include <stdint.h>",
+                 "dma": "typedef int (*nvxnu_seg_fn)(void *, unsigned long long, unsigned long long *, unsigned long long *);\n"
+                        "static inline int nvxnu_dma_fill(nvxnu_seg_fn s, void *c, unsigned long long n, unsigned long long p, unsigned long long *b)"
+                        "{ (void)s; (void)c; (void)n; (void)p; (void)b; return 0; }"}.get(lang)
+        if lang == "present":  # the code before the fix must not pass the fix's test
+            empty = function(git(PRESENT_FIX + "~1:kernel/accel/src/nvga_core.c"), "void nvga_present_tick(")[2]
+        broken, _ = check(lang, empty, test)
         print(tid, "OK" if ok and not broken else f"MAL ref={ok} {why} vacio_pasa={broken}")
         bad += not ok or broken
     sys.exit(1 if bad else 0)
@@ -336,7 +451,7 @@ def wait(types, secs, text=None):
 def ask_lmx(prompt):
     text = []
     send({"type": "generate", "id": "g", "model": a.lmx[0], "variant": a.lmx[1], "turbo": a.turbo, "context": 16384,
-          "effort": "off", "max_tokens": a.max_tokens, "messages": [{"role": "user", "content": prompt}]})
+          "effort": "high" if a.pensar else "off", "max_tokens": a.max_tokens, "messages": [{"role": "user", "content": prompt}]})
     done = wait({"done", "error"}, 1800, text)
     if not done or done.get("type") != "done": raise RuntimeError(json.dumps(done)[:300])
     st = done.get("stats", {})
@@ -345,12 +460,29 @@ def ask_lmx(prompt):
 
 def ask_url(prompt):
     body = {"model": a.model, "messages": [{"role": "user", "content": prompt}], "temperature": 0, "max_tokens": a.max_tokens,
-            "chat_template_kwargs": {"enable_thinking": False}, "reasoning_effort": "none", "stream": False}
+            "chat_template_kwargs": {"enable_thinking": a.pensar}, "stream": False}
+    if not a.pensar: body["reasoning_effort"] = "none"
     t0 = time.time()
     req = urllib.request.Request(a.url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
     r = json.load(urllib.request.urlopen(req, timeout=1800))
     n = r.get("usage", {}).get("completion_tokens", 0)
     return r["choices"][0]["message"].get("content") or "", n, n / max(time.time() - t0, 0.001)
+
+
+def tool_probe():
+    """Can a coding agent drive it? One request with a tool: does the server answer with a proper tool call."""
+    tool = {"type": "function", "function": {"name": "read_file", "description": "Lee un archivo del proyecto",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}}
+    body = {"model": a.model, "messages": [{"role": "user", "content": "Lee el archivo src/main.c usando la herramienta."}],
+            "tools": [tool], "temperature": 0, "max_tokens": 1000, "chat_template_kwargs": {"enable_thinking": False}}
+    try:
+        req = urllib.request.Request(a.url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
+        msg = json.load(urllib.request.urlopen(req, timeout=600))["choices"][0]["message"]
+        call = (msg.get("tool_calls") or [{}])[0].get("function", {})
+        ok = call.get("name") == "read_file" and json.loads(call.get("arguments") or "{}").get("path") == "src/main.c"
+        say("herramientas:", "SÍ" if ok else "NO " + json.dumps(msg, ensure_ascii=False)[:200])
+    except Exception as e:
+        say("herramientas: NO", repr(e)[:200])
 
 
 def ready():
@@ -399,6 +531,7 @@ try:
     if not loaded: stop("el modelo no cargó (mira el .motor)")
     else:
         say(f"cargado en {time.time() - t0:.0f} s")
+        if not a.lmx: tool_probe()
         for tid, lang, prompt, test, _ in TASKS:
             if reason: break
             start = time.time()
