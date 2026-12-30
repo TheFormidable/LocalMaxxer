@@ -511,7 +511,9 @@ def ready():
     for path in ("/health", "/v1/models"):
         try:
             body = urllib.request.urlopen(a.url.rstrip("/") + path, timeout=3).read()
-            return b'"loaded": false' not in body and b'"loaded":false' not in body  # Strata answers 200 while loading
+            try: d = json.loads(body)
+            except ValueError: return True
+            return not (isinstance(d, dict) and d.get("loaded") is False)  # Strata answers 200 while loading
         except urllib.error.HTTPError as e:
             if e.code != 404: return False  # 503 while the model is still loading
         except Exception: pass
