@@ -83,7 +83,13 @@ fn can_run() -> bool {
 fn ram_for_experts() -> usize {
     let Some(m) = os::memory_status() else { return 2 * GIB as usize };
     let keep = (3 * GIB).max(m.total / 10);
-    m.avail.saturating_sub(keep).clamp(3 * GIB / 2, 120 * GIB) as usize
+    let mut room = m.avail.saturating_sub(keep);
+    // Intel Mac: the pressure level macOS reports counts memory it can only free by compressing or swapping, and a
+    // cache of that size drove a 32 GB machine into critical pressure. Half of the installed memory at most.
+    if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        room = room.min(m.total / 2);
+    }
+    room.clamp(3 * GIB / 2, 120 * GIB) as usize
 }
 
 fn floats(b: &[u8]) -> Vec<f32> {
