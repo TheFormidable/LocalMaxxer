@@ -351,6 +351,7 @@ ap.add_argument("--comprobar", action="store_true")
 ap.add_argument("--real", metavar="CHECKOUT", help="also run the two real tasks taken from this xnu-nvg checkout")
 ap.add_argument("--solo", help="only these task ids, comma separated")
 ap.add_argument("--pensar", action="store_true", help="let the model think (more tokens)")
+ap.add_argument("--recalificar", action="store_true", help="grade the saved answers again, without any AI")
 a = ap.parse_args()
 if a.real:
     REPO = a.real
@@ -374,6 +375,22 @@ if a.comprobar:
         print(tid, "OK" if ok and not broken else f"MAL ref={ok} {why} vacio_pasa={broken}")
         bad += not ok or broken
     sys.exit(1 if bad else 0)
+
+if a.recalificar:  # saved answers are OUT/<date>-<time>-<name>-<task>.txt
+    runs = {}
+    for f in sorted(os.listdir(OUT)):
+        for tid, lang, _, test, _ in TASKS:
+            if f.endswith("-" + tid + ".txt"):
+                reply = open(f"{OUT}/{f}").read()
+                ok, why = check(lang, extract(reply), test)
+                cut = "" if "```" in reply else " (sin bloque de código: ¿respuesta cortada o vacía?)"
+                run = runs.setdefault(f[:-len(tid) - 5], [0, 0])
+                run[0] += ok; run[1] += 1
+                print(f, "PASA" if ok else "FALLA", why.replace("\n", " ")[:200], "" if ok else cut)
+    for name, (good, total) in runs.items():
+        print(f"RECALIFICADO {name}: {good}/{total}")
+    print("python", sys.version.split()[0])
+    sys.exit(0)
 
 if not a.name or not (a.lmx or (a.url and a.cmd)): ap.error("falta NAME y (--lmx o --url con --cmd)")
 os.makedirs(OUT, exist_ok=True)
@@ -466,6 +483,7 @@ def ask_url(prompt):
     req = urllib.request.Request(a.url.rstrip("/") + "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
     r = json.load(urllib.request.urlopen(req, timeout=1800))
     n = r.get("usage", {}).get("completion_tokens", 0)
+    if r["choices"][0].get("finish_reason") == "length": say("AVISO: respuesta cortada en el límite de", a.max_tokens, "tokens")
     return r["choices"][0]["message"].get("content") or "", n, n / max(time.time() - t0, 0.001)
 
 
