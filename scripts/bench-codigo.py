@@ -8,7 +8,7 @@
 Watches the kernel log and memory pressure like mac-probar.py, takes the GPU lock,
 and writes everything to ~/xnu-nvg-work/bench-codigo/.
 """
-import argparse, json, os, queue, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, json, os, queue, re, shlex, shutil, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 
 HOME = os.path.expanduser("~")
 OUT = os.environ.get("BENCH_OUT", HOME + "/xnu-nvg-work/bench-codigo")
@@ -357,6 +357,8 @@ def ready():
     for path in ("/health", "/v1/models"):
         try:
             urllib.request.urlopen(a.url.rstrip("/") + path, timeout=3).read(); return True
+        except urllib.error.HTTPError as e:
+            if e.code != 404: return False  # 503 while the model is still loading
         except Exception: pass
     return False
 
