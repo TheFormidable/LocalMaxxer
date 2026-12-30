@@ -330,8 +330,6 @@ def wait(types, secs, text=None):
         if m.get("type") == "tokens" and text is not None:
             if m.get("redo"): text[:] = [m.get("text", "")]
             else: text.append(m.get("text", ""))
-        if m.get("type") == "log":  # engine statistics (disk reads, stand-ins)
-            say("motor:", json.dumps(m, ensure_ascii=False)[:600])
         if m.get("type") in types: return m
 
 
