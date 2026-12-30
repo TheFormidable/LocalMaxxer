@@ -3,7 +3,8 @@
 
 Stops the engine at the first Xid, NVMe timeout or critical memory pressure, and writes everything
 to ~/xnu-nvg-work/localmaxxer/prueba/ with fsync, so it survives a panic.
-  mac-probar.py [--sin-turbo] [--tokens N]
+  mac-probar.py [--sin-turbo] [--tokens N] [--solo-arranque] [--varias]
+--varias asks several questions in one session, so the expert cache has time to fill.
 """
 import json, os, queue, re, struct, subprocess, sys, threading, time
 
@@ -17,6 +18,10 @@ BAD = re.compile(r"NVRM: Xid|nvme.*(timeout|timed out|controller fatal|reset)|pr
 
 turbo = "--sin-turbo" not in sys.argv
 ntok = int(sys.argv[sys.argv.index("--tokens") + 1]) if "--tokens" in sys.argv else 24
+ASK = "¿Cuál es la capital de Perú? Responde en una frase."
+ASKS = [ASK]
+if "--varias" in sys.argv:
+    ASKS = [ASK, ASK, "Explica en dos frases por qué el cielo es azul.", "¿Cuánto es 17 por 23? Responde solo el número.", ASK]
 os.makedirs(OUT, exist_ok=True)
 log = open(f"{OUT}/{time.strftime('%Y%m%d-%H%M%S')}-{'turbo' if turbo else 'sin-turbo'}.log", "a")
 guard = threading.Lock()
@@ -82,7 +87,9 @@ def wait(types, secs):
         if m is None: return None
         if m.get("type") != "tokens": say("motor:", json.dumps(m, ensure_ascii=False)[:600])
         if m.get("type") in types: return m
-        if m.get("type") == "tokens": text.append("" if m.get("redo") else m.get("text", ""))
+        if m.get("type") == "tokens":
+            if m.get("redo"): text[:] = [m.get("text", "")]  # a redo replaces the whole reply, as in the app
+            else: text.append(m.get("text", ""))
 
 mac = sys.platform == "darwin"
 if mac:
@@ -113,15 +120,19 @@ try:
             if state is None or state.get("type") == "error" or state.get("id") == "l": break
         if state and state.get("loaded"):
             say(f"cargado en {time.time() - t0:.0f} s")
-            text.clear()
-            send({"type": "generate", "id": "g", "model": MODEL, "variant": VARIANT, "turbo": turbo, "context": 16384,
-                  "effort": "off", "max_tokens": ntok, "messages": [{"role": "user", "content": "¿Cuál es la capital de Perú? Responde en una frase."}]})
-            done = wait({"done", "error"}, 600)
-            say("respuesta:", repr("".join(text)))
-            if done and done.get("type") == "done":
-                s = done.get("stats", {})
-                say(f"RESULTADO turbo={turbo} tokens={s.get('tokens')} t/s={s.get('tok_s', 0):.2f} primer_token_ms={s.get('ttft_ms', 0):.0f}")
-                code = 0
+            good = 0
+            for n, ask in enumerate(ASKS, 1):
+                text.clear()
+                send({"type": "generate", "id": "g", "model": MODEL, "variant": VARIANT, "turbo": turbo, "context": 16384,
+                      "effort": "off", "max_tokens": ntok, "messages": [{"role": "user", "content": ask}]})
+                done = wait({"done", "error"}, 600)
+                say(f"pregunta {n}:", ask)
+                say("respuesta:", repr("".join(text)))
+                if not done or done.get("type") != "done": break
+                st = done.get("stats", {})
+                say(f"RESULTADO turbo={turbo} n={n} tokens={st.get('tokens')} t/s={st.get('tok_s', 0):.2f} primer_token_ms={st.get('ttft_ms', 0):.0f}")
+                good += 1
+            if good == len(ASKS): code = 0
 finally:
     if proc and proc.poll() is None:
         try: send({"type": "shutdown"}); proc.wait(30)
