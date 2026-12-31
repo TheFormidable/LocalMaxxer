@@ -3,35 +3,35 @@ set -euo pipefail
 ROOT="$(cd "${LMX_ROOT:-$(dirname "$0")/..}" && pwd)"
 OUT="${LMX_OUT:-$ROOT/release}"
 ELECTRON_VERSION=45.4.1
-ELECTRON_ZIP="electron-v$ELECTRON_VERSION-darwin-arm64.zip"
-ELECTRON_SHA256=d080c3b05a01bd16137f2c12ab9ebf083c577757fe846844ba325bafa8e8bdf4
+CHIP="${LMX_CHIP:-$(uname -m)}"
+case "$CHIP" in
+  arm64) CHIP=arm64; SLICE=arm64; TARGET=aarch64-apple-darwin; KIND="Apple Silicon"; ELECTRON_SHA256=d080c3b05a01bd16137f2c12ab9ebf083c577757fe846844ba325bafa8e8bdf4 ;;
+  x64|x86_64) CHIP=x64; SLICE=x86_64; TARGET=x86_64-apple-darwin; KIND="Intel"; ELECTRON_SHA256=1c80d2ccf71b02c8fd9940fd09cafe88090a48c1bab0193c79b597b08d890e79 ;;
+  *) echo "LMX_CHIP must be arm64 or x64" >&2; exit 1 ;;
+esac
+ELECTRON_ZIP="electron-v$ELECTRON_VERSION-darwin-$CHIP.zip"
 MOLTENVK_VERSION=1.4.2
 MOLTENVK_TAR=MoltenVK-macos.tar
 MOLTENVK_SHA256=f95765a6229cb7b915990a2890ce12ebe36a730b021545d3d52ae69ce4c4024e
 APP_ID=org.localmaxxer.app
-NAME=LocalMaxxer-macos-arm64.dmg
-CPU=arm64
-if [ "$(uname -m)" = x86_64 ]; then
-  CPU=x64
-  NAME=LocalMaxxer-macos-x64.dmg
-  ELECTRON_ZIP="electron-v$ELECTRON_VERSION-darwin-x64.zip"
-  ELECTRON_SHA256=1c80d2ccf71b02c8fd9940fd09cafe88090a48c1bab0193c79b597b08d890e79
-fi
+NAME="LocalMaxxer-macos-$CHIP.dmg"
 SIGN="${LMX_SIGN_ID:--}"
 keychain=""
 
 [ "$(uname -s)" = Darwin ] || { echo "Run this on a Mac." >&2; exit 1; }
 version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' "$ROOT/app/package.json" | head -1)
-echo "Packaging LocalMaxxer $version for macOS $CPU"
+echo "Packaging LocalMaxxer $version for $KIND"
 
 if [ -z "${LMX_SKIP_BUILD:-}" ]; then
   (cd "$ROOT/app" && npm ci --ignore-scripts && npm run build)
   if [ -z "${LMX_GLSLANG:-}" ]; then LMX_GLSLANG="$(command -v glslang || command -v glslangValidator || true)"; export LMX_GLSLANG; fi
   [ -n "$LMX_GLSLANG" ] || { echo "glslang not found: install it or set LMX_GLSLANG" >&2; exit 1; }
-  (cd "$ROOT/engine" && MACOSX_DEPLOYMENT_TARGET=13.0 RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~ --remap-path-prefix=$ROOT=." cargo build --release)
+  (cd "$ROOT/engine" && MACOSX_DEPLOYMENT_TARGET=13.0 RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=~ --remap-path-prefix=$ROOT=." cargo build --release --target "$TARGET")
 fi
-engine="$ROOT/engine/target/release/lmx-engine"
+engine="$ROOT/engine/target/$TARGET/release/lmx-engine"
+[ -x "$engine" ] || engine="$ROOT/engine/target/release/lmx-engine"
 [ -x "$engine" ] || { echo "Engine not built at $engine" >&2; exit 1; }
+lipo "$engine" -verify_arch "$SLICE" || { echo "The engine at $engine is not built for $KIND" >&2; exit 1; }
 [ -f "$ROOT/app/dist/main/main.js" ] || { echo "App not built (app/dist missing)" >&2; exit 1; }
 
 work="$(mktemp -d)"
@@ -41,12 +41,12 @@ fetch() {
   echo "$4  $3" | shasum -a 256 -c - >/dev/null || { echo "$(basename "$3") failed its checksum" >&2; exit 1; }
 }
 fetch "${LMX_ELECTRON_ZIP:-}" "https://github.com/electron/electron/releases/download/v$ELECTRON_VERSION/$ELECTRON_ZIP" "$work/electron.zip" "$ELECTRON_SHA256"
-[ "$CPU" = x64 ] || fetch "${LMX_MOLTENVK_TAR:-}" "https://github.com/KhronosGroup/MoltenVK/releases/download/v$MOLTENVK_VERSION/$MOLTENVK_TAR" "$work/moltenvk.tar" "$MOLTENVK_SHA256"
+[ "$CHIP" = x64 ] || fetch "${LMX_MOLTENVK_TAR:-}" "https://github.com/KhronosGroup/MoltenVK/releases/download/v$MOLTENVK_VERSION/$MOLTENVK_TAR" "$work/moltenvk.tar" "$MOLTENVK_SHA256"
 
 stage="$work/stage"
 mkdir -p "$stage" "$work/electron" "$work/moltenvk"
 ditto -x -k "$work/electron.zip" "$work/electron"
-[ "$CPU" = x64 ] || tar -xf "$work/moltenvk.tar" -C "$work/moltenvk"
+[ "$CHIP" = x64 ] || tar -xf "$work/moltenvk.tar" -C "$work/moltenvk"
 bundle="$stage/LocalMaxxer.app"
 mv "$work/electron/Electron.app" "$bundle"
 in="$bundle/Contents"
@@ -102,8 +102,8 @@ cp "$ROOT/app/assets/icon.car" "$res/Assets.car"
 cp "$engine" "$res/engine/lmx-engine"
 strip -x "$res/engine/lmx-engine" 2>/dev/null || true
 chmod 755 "$res/engine/lmx-engine"
-if [ "$CPU" = arm64 ]; then
-  lipo "$work/moltenvk/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib" -thin arm64 -output "$res/engine/libMoltenVK.dylib"
+if [ "$CHIP" = arm64 ]; then
+  lipo "$work/moltenvk/MoltenVK/MoltenVK/dynamic/dylib/macOS/libMoltenVK.dylib" -thin "$SLICE" -output "$res/engine/libMoltenVK.dylib"
   cp "$work/moltenvk/MoltenVK/LICENSE" "$res/engine/LICENSE.MoltenVK.txt"
 fi
 cp "$work/electron/LICENSE" "$res/LICENSE.electron.txt"
@@ -129,7 +129,7 @@ if [ -n "${LMX_SIGN_P12:-}" ]; then
   [ -n "$SIGN" ] || { echo "No signing certificate found in the file" >&2; exit 1; }
 fi
 sign() { codesign --force --timestamp=none ${keychain:+--keychain "$keychain"} --sign "$SIGN" "$@" 2>"$work/sign.log" || { cat "$work/sign.log" >&2; echo "Could not sign $*" >&2; exit 1; }; }
-[ "$CPU" = x64 ] || sign --identifier "$APP_ID.moltenvk" "$res/engine/libMoltenVK.dylib"
+[ "$CHIP" = x64 ] || sign --identifier "$APP_ID.moltenvk" "$res/engine/libMoltenVK.dylib"
 sign --identifier "$APP_ID.engine" "$res/engine/lmx-engine"
 find "$in/Frameworks" -type f \( -name '*.dylib' -o -name '*.so' -o -name chrome_crashpad_handler -o -name ShipIt -o -name app_shim_loader \) -print0 | while IFS= read -r -d '' f; do sign "$f"; done
 for f in "$in/Frameworks/"*.framework; do sign "$f"; done

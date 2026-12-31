@@ -80,10 +80,11 @@ fn can_run() -> bool {
     crate::simd::ready()
 }
 
-fn ram_for_experts() -> usize {
+fn ram_for_experts(vram: u64) -> usize {
     let Some(m) = os::memory_status() else { return 2 * GIB as usize };
     let keep = (3 * GIB).max(m.total / 10);
-    let mut room = m.avail.saturating_sub(keep);
+    let shared = if crate::APPLE { vram } else { 0 };
+    let mut room = m.avail.saturating_sub(keep + shared);
     // Intel Mac: the pressure level macOS reports counts memory it can only free by compressing or swapping, and a
     // cache of that size drove a 32 GB machine into critical pressure. Half of the installed memory at most.
     if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
@@ -107,14 +108,11 @@ fn layered(v: &[f32]) -> Vec<f32> {
 
 impl Deep {
     pub fn open(file: &Path, gpu: usize, vram: u64, context: usize, usage: Option<Vec<f32>>, tok: &crate::tokenizer::Tokenizer, turbo: bool) -> Result<Deep, String> {
-        if crate::APPLE {
-            return Err("DeepSeek does not run on a Mac yet. Pick Qwen 4 or LFM2.5 instead.".into());
-        }
         if !can_run() {
             return Err("DeepSeek needs a processor with AVX2, which almost every PC made since 2014 has.".into());
         }
         if vram < LEAST_VRAM {
-            return Err("DeepSeek needs a graphics card with 8 GB of free memory. Close games and other apps that use the graphics card, then try again.".into());
+            return Err(if crate::APPLE { "DeepSeek needs a Mac with 16 GB of memory or more." } else { "DeepSeek needs a graphics card with 8 GB of free memory. Close games and other apps that use the graphics card, then try again." }.into());
         }
         let dir = file.parent().ok_or("no model folder")?.to_path_buf();
         let st = Arc::new(io::Store::open(&dir)?);
@@ -122,8 +120,9 @@ impl Deep {
         if turbo && sins.is_none() {
             ipc::log("info", "DeepSeek: standins.bin is missing, so every expert has to be read and answers will be slow");
         }
-        let ram = ram_for_experts();
-        let o = Setup { gpu, cap: context.min(most_context(vram)).next_multiple_of(256), ram, vram, spare: SPARE, readers: 4, drafter: turbo.then(|| dir.join(DRAFTER)) };
+        let ram = ram_for_experts(vram);
+        let vram = if crate::APPLE { vram.saturating_sub(ram as u64).max(LEAST_VRAM) } else { vram };
+        let o = Setup { gpu, cap: context.min(most_context(vram)).next_multiple_of(256), ram, vram, spare: SPARE + vram.saturating_sub(12 * GIB) / 16, readers: 4, drafter: turbo.then(|| dir.join(DRAFTER)) };
         let size = (0..LAYERS).flat_map(|l| st.parts(l, 0)).map(|p| p.len).sum::<usize>() / LAYERS;
         let mut live = Live::new(st, sins, &dir.join(PACK), &o)?;
         live.sense = floats(SENSE);
