@@ -339,7 +339,7 @@ def check(lang, code, test):
 def extract(text):
     text = re.sub(r"(?s)<think>.*?</think>", "", text)
     blocks = re.findall(r"(?s)```[\w+-]*\n(.*?)```", text)
-    return max(blocks, key=len) if blocks else text
+    return blocks[-1] if blocks else text  # the final answer: a model may correct its first block
 
 
 ap = argparse.ArgumentParser()
